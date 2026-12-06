@@ -1,0 +1,9 @@
+preview.png
+site/
+.venv/
+__pycache__/
+*.zip
+usb-paket/
+kindle/dashboard/url.txt
+kindle/dashboard/log.txt
+kindle/dashboard/test-info.txt
