@@ -13,6 +13,7 @@ Ein alter Kindle Paperwhite 4 (1072 × 1448) zeigt Termine aus dem Google Kalend
 3. Unter Repository → Settings → Secrets and variables → Actions zwei Secrets anlegen:
    - `ICS_URLS`: die iCal-Adresse(n), mehrere durch Leerzeichen getrennt.
    - `IMAGE_NAME`: ein langer Zufallsname, z. B. von einem Passwortgenerator, **nur Buchstaben und Ziffern**. So ist die Bild-URL nicht erratbar.
+   - `WASTE_ICS` (optional): die iCal-Adresse des Abfallkalenders für die eigene Straße (bei der RSAG im Online-Abfallkalender als Kalender-Export bzw. Abo-Link). Alternativ eine `.ics`-Datei ins Repo legen und hier ihren Pfad eintragen, z. B. `generator/abfall.ics`. Das Dashboard zeigt dann eine Zeile mit den restlichen Abholungen der Woche, z. B. „Müllabfuhr: Do schwarze Tonne, gelbe Tonne“. Die Tonnenfarbe wird aus dem Termintitel erkannt (Rest → schwarze, Gelbe Tonne/Wertstoff → gelbe, Bio → braune, Papier → blaue). Andere Termine wie Schadstoffmobil erscheinen mit ihrem Titel.
 4. Unter Settings → Pages bei „Source“ die Option **GitHub Actions** wählen.
 5. Unter Actions → „Render Kindle dashboard“ → **Run workflow** einmal von Hand starten.
 6. Das Bild liegt danach unter `https://<github-name>.github.io/kindle-dashboard/<IMAGE_NAME>.png`.
@@ -26,7 +27,7 @@ python -m pip install -r generator/requirements.txt
 python generator/render.py --demo --out preview.png
 ```
 
-Mit `ICS_URLS` als Umgebungsvariable und ohne `--demo` werden die echten Termine verwendet.
+Mit `ICS_URLS` (und optional `WASTE_ICS`) als Umgebungsvariable und ohne `--demo` werden die echten Termine verwendet.
 
 ## 3. Kindle
 

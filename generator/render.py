@@ -7,6 +7,8 @@ Configuration via environment variables:
   PLACE_NAME      Label shown next to the weather (default: Alfter).
   TZ_NAME         Time zone (default: Europe/Berlin).
   DAYS_AHEAD      How many days of events to list (default: 5).
+  WASTE_ICS       Optional waste collection calendar for the own street (iCal URL or path to an
+                  .ics file). Collections of the current week are shown as their own section.
   FONT_REGULAR / FONT_BOLD   Optional explicit TTF paths.
 
 Usage:
@@ -48,6 +50,14 @@ WMO = {
     82: ("Heftige Schauer", "rain"), 85: ("Schneeschauer", "snow"), 86: ("Schneeschauer", "snow"),
     95: ("Gewitter", "storm"), 96: ("Gewitter mit Hagel", "storm"), 99: ("Gewitter mit Hagel", "storm"),
 }
+
+# Waste calendar event title (regex, case-insensitive) -> bin colour, in display order
+WASTE_BINS = [
+    (r"rest|schwarz|grau", "schwarze"),
+    (r"gelb|wertstoff|verpackung|lvp", "gelbe"),
+    (r"bio|braun", "braune"),
+    (r"papier|blau|ppk", "blaue"),
+]
 
 
 # --------------------------------------------------------------------------- fonts
@@ -107,9 +117,14 @@ def fetch_events(urls: list[str], tz: ZoneInfo, start: dt.datetime, end: dt.date
 
     events: list[Event] = []
     for url in urls:
-        r = requests.get(url, timeout=30)
-        r.raise_for_status()
-        cal = icalendar.Calendar.from_ical(r.content)
+        if re.match(r"(?i)https?://", url):
+            r = requests.get(url, timeout=30)
+            r.raise_for_status()
+            data = r.content
+        else:  # local .ics file
+            with open(url, "rb") as fh:
+                data = fh.read()
+        cal = icalendar.Calendar.from_ical(data)
         for comp in recurring_ical_events.of(cal).between(start, end):
             if str(comp.get("STATUS", "")).upper() == "CANCELLED":
                 continue
@@ -144,11 +159,43 @@ def demo_events(now: dt.datetime) -> list[Event]:
         Event(at(1, 9), at(1, 9, 30), "Daily Stand-up", False, "Teams"),
         Event(at(1, 13), at(1, 14), "Sprint Review", False),
         Event(at(1, 18, 30), at(1, 20), "Sport", False, "Fitnessstudio"),
-        Event(at(2, 8), at(2, 8, 30), "Müllabfuhr: Gelbe Tonne", False),
         Event(at(2, 16), at(2, 17), "Zahnarzt", False, "Dr. Beispiel"),
         Event(at(3, 0), at(4, 0), "Geburtstag Oma", True),
         Event(at(4, 19), at(4, 22), "Weihnachtsfeier", False, "Restaurant"),
     ]
+
+
+def week_bounds(now: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
+    """Monday 00:00 to next Monday 00:00 of the current week."""
+    monday = now.date() - dt.timedelta(days=now.weekday())
+    start = dt.datetime.combine(monday, dt.time.min, now.tzinfo)
+    return start, start + dt.timedelta(days=7)
+
+
+def group_waste(events: list[Event], start: dt.datetime, end: dt.datetime) -> dict[dt.date, list[str]]:
+    waste: dict[dt.date, list[str]] = {}
+    for ev in events:
+        if start <= ev.start < end:
+            waste.setdefault(ev.start.date(), []).append(ev.title)
+    return dict(sorted(waste.items()))
+
+
+def demo_waste(now: dt.datetime) -> dict[dt.date, list[str]]:
+    monday = now.date() - dt.timedelta(days=now.weekday())
+    return {monday: ["Restabfall", "Gelbe Tonne"], monday + dt.timedelta(days=3): ["Bioabfall"]}
+
+
+def waste_text(titles: list[str]) -> str:
+    """["Restabfall", "Gelbe Tonne"] -> "schwarze Tonne, gelbe Tonne"; unknown titles are kept as they are."""
+    bins, other = [], []
+    for title in titles:
+        colour = next((c for pattern, c in WASTE_BINS if re.search(pattern, title, re.I)), None)
+        if colour is None:
+            other.append(title)
+        elif colour not in bins:
+            bins.append(colour)
+    bins.sort(key=[c for _, c in WASTE_BINS].index)
+    return ", ".join([f"{c} Tonne" for c in bins] + other)
 
 
 # --------------------------------------------------------------------------- drawing helpers
@@ -224,7 +271,7 @@ def draw_icon(d: ImageDraw.ImageDraw, kind: str, cx: int, cy: int, size: int) ->
 
 # --------------------------------------------------------------------------- layout
 def render(now: dt.datetime, weather: dict | None, events: list[Event], place: str,
-           days_ahead: int, error: str = "") -> Image.Image:
+           days_ahead: int, error: str = "", waste: dict[dt.date, list[str]] | None = None) -> Image.Image:
     img = Image.new("L", (WIDTH, HEIGHT), WHITE)
     d = ImageDraw.Draw(img)
     x0, x1 = MARGIN, WIDTH - MARGIN
@@ -302,11 +349,32 @@ def render(now: dt.datetime, weather: dict | None, events: list[Event], place: s
 
     d.line([x0, y, x1, y], fill=BLACK, width=4)
     y += 22
+    today = now.date()
+
+    # Waste collection: one line, remaining days of the current week
+    if waste is not None:
+        label = "Müllabfuhr: "
+        d.text((x0, y), label, font=font(36, True), fill=BLACK)
+        parts = []
+        for day, titles in waste.items():
+            if day < today:
+                continue
+            when = {today: "heute", today + dt.timedelta(days=1): "morgen"}.get(day, WEEKDAYS_SHORT[day.weekday()])
+            parts.append(f"{when} {waste_text(titles)}")
+        tx = x0 + text_w(d, label, font(36, True))
+        rest = "  ·  ".join(parts) if parts else "keine Abholung mehr diese Woche"
+        size = 36  # shrink to fit several pickup days before cutting off
+        while size > 26 and text_w(d, rest, font(size)) > x1 - tx:
+            size -= 2
+        d.text((tx, y + (36 - size)), ellipsize(d, rest, font(size), x1 - tx), font=font(size),
+               fill=BLACK if parts else MID)
+        y += 58
+        d.line([x0, y, x1, y], fill=BLACK, width=4)
+        y += 22
 
     # Calendar
     footer_h = 56
     bottom = HEIGHT - MARGIN - footer_h
-    today = now.date()
     for offset in range(days_ahead):
         day = today + dt.timedelta(days=offset)
         day_start = dt.datetime.combine(day, dt.time.min, now.tzinfo)
@@ -394,9 +462,21 @@ def main() -> int:
     else:
         errors.append("kein Kalender konfiguriert")
 
+    waste_src = os.environ.get("WASTE_ICS", "").strip()
+    waste: dict[dt.date, list[str]] | None = None
+    if args.demo:
+        waste = demo_waste(now)
+    elif waste_src:
+        week_start, week_end = week_bounds(now)
+        try:
+            waste = group_waste(fetch_events([waste_src], tz, week_start, week_end), week_start, week_end)
+        except Exception as exc:
+            errors.append("Müllkalender")
+            print(f"waste calendar failed: {type(exc).__name__}", file=sys.stderr)  # never log the URL
+
     img = render(now, weather, events, place, days_ahead,
                  error=", ".join(errors) + " nicht erreichbar" if errors and errors != ["kein Kalender konfiguriert"]
-                 else ", ".join(errors))
+                 else ", ".join(errors), waste=waste)
     img.save(args.out, optimize=True)
     print(f"wrote {args.out} ({img.size[0]}x{img.size[1]}, mode {img.mode})")
     return 0
