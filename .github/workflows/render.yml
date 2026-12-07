@@ -39,6 +39,7 @@ jobs:
       - name: Render image
         env:
           ICS_URLS: ${{ secrets.ICS_URLS }}
+          WASTE_ICS: ${{ secrets.WASTE_ICS }}
           IMAGE_NAME: ${{ secrets.IMAGE_NAME }}
           LAT: "50.73333"
           LON: "7.01667"
